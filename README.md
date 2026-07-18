@@ -58,19 +58,3 @@ and once under `SERIALIZABLE` to compare outcomes:
 ```
 [PASTE READ COMMITTED test output here]
 ```
-
-```
-[PASTE SERIALIZABLE test output here]
-```
-
-### Durability
-[Describe the durability test here: e.g., committed a transfer, killed the
-connection/process, reconnected, and confirmed the committed balance
-persisted while nothing partially applied.]
-
-## Running the tests
-
-```bash
-python src/transfer.py
-python src/concurrency_test.py
-```
