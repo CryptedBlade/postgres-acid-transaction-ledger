@@ -1,0 +1,42 @@
+=== risky transfer, READ COMMITTED ===
+  [Thread-A] read balance: 1000.00
+  [Thread-B] read balance: 1000.00
+  [Thread-B] SUCCESS: transferred 700
+  [Thread-A] SUCCESS: transferred 700
+  Alice 300.00, Bob 1900.00, total 2200.00 (should be 1500.00)
+  Alice: log says -400.00, account says 300.00 -> BREAK of 700.00
+  Bob: log says 1900.00, account says 1900.00 -> OK
+
+=== risky transfer, SERIALIZABLE ===
+  [Thread-B] read balance: 1000.00
+  [Thread-A] read balance: 1000.00
+  [Thread-B] SUCCESS: transferred 700
+  [Thread-A] FAILED: serialization failure: the row changed after this transaction read it
+  [Thread-A] trying again
+  [Thread-A] read balance: 300.00
+  [Thread-A] REFUSED: not enough money
+  Alice 300.00, Bob 1200.00, total 1500.00 (should be 1500.00)
+  Alice: log says 300.00, account says 300.00 -> OK
+  Bob: log says 1200.00, account says 1200.00 -> OK
+
+=== safe transfer, READ COMMITTED ===
+  [Thread-A] read balance: 1000.00
+  [Thread-B] read balance: 1000.00
+  [Thread-B] SUCCESS: transferred 700
+  [Thread-A] FAILED: CHECK constraint: balance can't go below zero
+  Alice 300.00, Bob 1200.00, total 1500.00 (should be 1500.00)
+  Alice: log says 300.00, account says 300.00 -> OK
+  Bob: log says 1200.00, account says 1200.00 -> OK
+
+=== safe transfer, SERIALIZABLE ===
+  [Thread-A] read balance: 1000.00
+  [Thread-B] read balance: 1000.00
+  [Thread-B] SUCCESS: transferred 700
+  [Thread-A] FAILED: serialization failure: the row changed after this transaction read it
+  [Thread-A] trying again
+  [Thread-A] read balance: 300.00
+  [Thread-A] REFUSED: not enough money
+  Alice 300.00, Bob 1200.00, total 1500.00 (should be 1500.00)
+  Alice: log says 300.00, account says 300.00 -> OK
+  Bob: log says 1200.00, account says 1200.00 -> OK
+
