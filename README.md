@@ -363,4 +363,4 @@ New to databases? Start with [docs/how-it-works.md](docs/how-it-works.md).
 **Harshvardhan Singh**
 B.Tech, Electronics & Computer Engineering
 
-[GitHub](https://github.com/CryptedBlade) · [LinkedIn](https://linkedin.com/in/harshhhhhh) · [Portfolio](https://harshhhhhdata.lovable.app)
+[GitHub](https://github.com/CryptedBlade) · [LinkedIn](https://linkedin.com/in/harshhhhhh) · [Portfolio](https://harshhhhhdata.pages.dev)
