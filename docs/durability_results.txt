@@ -1,0 +1,8 @@
+1. Commit a transfer of 200 from Alice to Bob
+Transfer succeeded: 200 from account 1 to account 2
+2. Take 300 from Alice in another transaction, but don't commit it
+3. Crash the server and start it again, then press Enter here... 
+4. After the crash: Alice 800.00, Bob 700.00
+  Alice: log says 800.00, account says 800.00 -> OK
+  Bob: log says 700.00, account says 700.00 -> OK
+PASS: the 200 is still there and the unfinished 300 is gone
