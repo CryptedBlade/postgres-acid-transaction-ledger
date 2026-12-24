@@ -1,74 +1,120 @@
 """
 concurrency_test.py
-Demonstrates ISOLATION: two threads simultaneously try to transfer
-more money out of the same account than it can cover combined.
+Demonstrates ISOLATION: two threads each try to send 700 out of Alice's
+1000 at the same time. Only one should be allowed to succeed.
 
-Under READ COMMITTED (Postgres's default), both threads can read the
-same starting balance before either commits, potentially allowing an
-overdraw. Under SERIALIZABLE, Postgres detects the conflict and forces
-one transaction to fail with a serialization error, protecting the
-account from going negative.
+The transfer is written in two ways:
 
-Run this twice: once with ISOLATION_LEVEL = "READ COMMITTED" and once
-with "SERIALIZABLE", and compare the printed results. Save both outputs
-to docs/ as evidence for the README.
+  risky  read the balance, subtract in Python, write the answer back
+  safe   let the database subtract: SET balance = balance - 700
+
+and each one runs under READ COMMITTED (PostgreSQL's default) and
+SERIALIZABLE.
 """
 
 import threading
-from sqlalchemy import create_engine, text
+from decimal import Decimal
 
-DB_URL = "postgresql+psycopg2://postgres:YOUR_PASSWORD@localhost:5432/acid_ledger"
-ISOLATION_LEVEL = "READ COMMITTED"  # change to "SERIALIZABLE" for the second run
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
-engine = create_engine(DB_URL)
+from db import engine, get_balances, print_reconciliation, reset_db
+
+ALICE, BOB = 1, 2
+AMOUNT = Decimal("700")
+
+ERRORS = {
+    "23514": "CHECK constraint: balance can't go below zero",
+    "40001": "serialization failure: the row changed after this transaction read it",
+}
 
 
-def risky_transfer(thread_name: str, from_id: int, to_id: int, amount: float):
+def say(message):
+    # One write per line, so the two threads can't print over each other
+    print(message + "\n", end="", flush=True)
+
+
+def run_transfer(name, isolation_level, risky, barrier=None):
+    """Returns 'SUCCESS', 'REFUSED', or the PostgreSQL error code."""
     try:
-        with engine.connect() as conn:
-            conn = conn.execution_options(isolation_level=ISOLATION_LEVEL)
+        with engine.connect().execution_options(isolation_level=isolation_level) as conn:
             with conn.begin():
                 balance = conn.execute(
-                    text("SELECT balance FROM accounts WHERE account_id = :id"),
-                    {"id": from_id},
-                ).scalar()
-                print(f"[{thread_name}] read balance: {balance}")
+                    text("SELECT balance FROM accounts WHERE account_id = :id"), {"id": ALICE}
+                ).scalar_one()
+                say(f"  [{name}] read balance: {balance}")
 
-                if balance < amount:
-                    raise ValueError("Insufficient balance at read time")
+                # Wait until the other thread has read the balance as well.
+                # Without this the threads often just run one after the other.
+                if barrier:
+                    barrier.wait(timeout=10)
 
-                conn.execute(
-                    text("UPDATE accounts SET balance = balance - :amt WHERE account_id = :id"),
-                    {"amt": amount, "id": from_id},
-                )
+                if balance < AMOUNT:
+                    say(f"  [{name}] REFUSED: not enough money")
+                    return "REFUSED"
+
+                if risky:
+                    conn.execute(
+                        text("UPDATE accounts SET balance = :new WHERE account_id = :id"),
+                        {"new": balance - AMOUNT, "id": ALICE},
+                    )
+                else:
+                    conn.execute(
+                        text("UPDATE accounts SET balance = balance - :amt WHERE account_id = :id"),
+                        {"amt": AMOUNT, "id": ALICE},
+                    )
                 conn.execute(
                     text("UPDATE accounts SET balance = balance + :amt WHERE account_id = :id"),
-                    {"amt": amount, "id": to_id},
+                    {"amt": AMOUNT, "id": BOB},
                 )
-        print(f"[{thread_name}] SUCCESS: transferred {amount}")
-    except Exception as e:
-        print(f"[{thread_name}] FAILED: {e}")
+                conn.execute(
+                    text(
+                        "INSERT INTO transaction_log (from_account, to_account, amount, status) "
+                        "VALUES (:f, :t, :a, 'SUCCESS')"
+                    ),
+                    {"f": ALICE, "t": BOB, "a": AMOUNT},
+                )
+    except DBAPIError as e:
+        code = e.orig.pgcode
+        say(f"  [{name}] FAILED: {ERRORS.get(code, e.orig)}")
+        return code
+
+    say(f"  [{name}] SUCCESS: transferred {AMOUNT}")
+    return "SUCCESS"
+
+
+def run_case(isolation_level, risky):
+    """Run both threads and return what happened to each one."""
+    reset_db()
+    barrier = threading.Barrier(2)
+    results = {}
+
+    def work(name):
+        result = run_transfer(name, isolation_level, risky, barrier)
+        if result == "40001":
+            # PostgreSQL's advice for this error is to run the whole
+            # transaction again. This time it sees the new balance.
+            say(f"  [{name}] trying again")
+            result = run_transfer(name, isolation_level, risky)
+            results[name] = ["40001", result]
+        else:
+            results[name] = [result]
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in ("Thread-A", "Thread-B")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
 
 
 if __name__ == "__main__":
-    # Reset Alice's balance to 1000 before each run for a clean test
-    with engine.connect() as conn:
-        with conn.begin():
-            conn.execute(text("UPDATE accounts SET balance = 1000 WHERE account_id = 1"))
-
-    # Two threads each try to send 700 out of Alice's 1000 balance
-    # at (approximately) the same time. Combined, that's 1400 — more
-    # than Alice has. Only one should be allowed to succeed.
-    t1 = threading.Thread(target=risky_transfer, args=("Thread-A", 1, 2, 700))
-    t2 = threading.Thread(target=risky_transfer, args=("Thread-B", 1, 2, 700))
-
-    t1.start()
-    t2.start()
-    t1.join()
-    t2.join()
-
-    with engine.connect() as conn:
-        final = conn.execute(
-            text("SELECT balance FROM accounts WHERE account_id = 1")
-        ).scalar()
-        print(f"\nFinal balance for Alice: {final} (should never be negative)")
+    for risky in (True, False):
+        for level in ("READ COMMITTED", "SERIALIZABLE"):
+            print(f"=== {'risky' if risky else 'safe'} transfer, {level} ===")
+            run_case(level, risky)
+            balances = get_balances()
+            print(f"  Alice {balances['Alice']}, Bob {balances['Bob']}, "
+                  f"total {sum(balances.values())} (should be 1500.00)")
+            print_reconciliation()
+            print()
