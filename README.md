@@ -15,43 +15,92 @@ settings, and a reconciliation query catches it.
 | App layer | Python 3.10+, SQLAlchemy, psycopg2 |
 | Tests | pytest |
 
-## Where to Find Things
+## What's in the Folder
 
-| Topic | Where |
-|---|---|
-| Atomicity | `src/transfer.py`: `transfer_funds()`, wrapped in `conn.begin()` |
-| Consistency | `sql/schema.sql`: `CHECK` constraints and foreign keys |
-| Isolation | `src/concurrency_test.py`: two threads, two isolation levels |
-| Durability | `src/durability_test.py`: crash the server and look at what's left |
-| Reconciliation and account statement | `sql/views.sql` |
-| Automated tests | `tests/test_ledger.py` |
-
-New to databases? [docs/how-it-works.md](docs/how-it-works.md) goes through it step by step.
+```
+sql/schema.sql            the two tables and their rules
+sql/views.sql             reconciliation and account statement
+src/db.py                 database connection and reset
+src/transfer.py           a transfer, and one that fails (atomicity)
+src/concurrency_test.py   two transfers at once (isolation)
+src/durability_test.py    a server crash (durability)
+tests/test_ledger.py      27 automated tests
+docs/how-it-works.md      the whole project explained for beginners
+docs/*_results.txt        saved output from the two demos
+```
 
 ## Setup
 
-```bash
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+These steps are for Windows. Use Command Prompt, not PowerShell.
 
-createdb -U postgres acid_ledger
+**1. Install the tools.** You need
+[Python](https://www.python.org/downloads/) (tick "Add python.exe to PATH"
+in the installer) and
+[PostgreSQL](https://www.postgresql.org/download/windows/). The PostgreSQL
+installer asks you to choose a password for the `postgres` user. You need it
+in step 5.
+
+**2. Get the project.** On the GitHub page click Code, then Download ZIP, and
+unzip it. Or, if you have Git:
+
+```bat
+git clone https://github.com/CryptedBlade/postgres-acid-transaction-ledger.git
 ```
 
-Copy `.env.example` to `.env` and put your PostgreSQL password in it. Git
-ignores `.env`, so the password stays on your computer.
+**3. Install the Python packages.** Open Command Prompt in the project folder
+(type `cmd` in File Explorer's address bar and press Enter), then run:
+
+```bat
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**4. Create the database.** Open "SQL Shell (psql)" from the Start menu. Press
+Enter at each question until it asks for the password, then run:
+
+```sql
+CREATE DATABASE acid_ledger;
+```
+
+**5. Add your password.** Back in Command Prompt:
+
+```bat
+copy .env.example .env
+notepad .env
+```
+
+Replace `YOUR_PASSWORD` and save. If the password contains a symbol such as
+`@`, `/`, `#` or `%`, it has to be written as a code: `@` is `%40`, `/` is
+`%2F`, `#` is `%23` and `%` is `%25`. Git ignores `.env`, so the password
+stays on your computer.
+
+On Mac or Linux, step 3 uses `source venv/bin/activate`, step 4 can be
+`createdb -U postgres acid_ledger`, and step 5 uses `cp`.
 
 ## Running It
 
-```bash
+```bat
 python src/transfer.py
 python src/concurrency_test.py
-python src/durability_test.py
 python -m pytest
 ```
 
-Each of these deletes and rebuilds the tables in `acid_ledger`, starting with
-Alice on 1000 and Bob on 500.
+`src/durability_test.py` needs you to crash the server, so read
+[Durability](#durability) first.
+
+Every script deletes and rebuilds the tables in `acid_ledger`, starting with
+Alice on 1000 and Bob on 500. You don't need to create the tables yourself.
+
+If something goes wrong:
+
+| Message | Fix |
+|---|---|
+| `DATABASE_URL is not set` | Step 5 was missed, or the file isn't named exactly `.env` |
+| `password authentication failed` | The password in `.env` is wrong |
+| `database "acid_ledger" does not exist` | Do step 4 |
+| `connection refused` | PostgreSQL isn't running. Start it in the Windows Services app |
+| `No module named ...` | Run `venv\Scripts\activate` again, then the `pip install` line |
 
 ## ACID Properties: How This Project Demonstrates Each One
 
@@ -120,17 +169,18 @@ All four runs are in
 `src/durability_test.py` commits one transfer, leaves a second one unfinished,
 and waits while you crash the server from another terminal:
 
-```bash
-pg_ctl stop -D <data directory> -m immediate
-pg_ctl start -D <data directory>
+```bat
+"C:\Program Files\PostgreSQL\16\bin\pg_ctl" stop -D "C:\Program Files\PostgreSQL\16\data" -m immediate
+net start postgresql-x64-16
 ```
 
+Open that second Command Prompt with "Run as administrator", and change `16`
+to your version. On Mac or Linux, use `pg_ctl stop -D <data directory> -m
+immediate` and then `pg_ctl start -D <data directory>`.
+
 `-m immediate` stops PostgreSQL without a clean shutdown, so it has to recover
-from its write-ahead log on the next start. `SHOW data_directory;` in `psql`
-gives you the path. On Windows, use a terminal opened as administrator, and
-start it again with `net start` and the service name, such as
-`net start postgresql-x64-16`. Crashing it affects every database on that
-server, so only do this on your own machine.
+from its write-ahead log on the next start. This affects every database on
+that server, so only do it on your own machine.
 
 ```
 1. Commit a transfer of 200 from Alice to Bob
@@ -145,7 +195,8 @@ PASS: the 200 is still there and the unfinished 300 is gone
 
 ## Checking the Books
 
-Run `python src/transfer.py`, then try these in `psql -U postgres -d acid_ledger`:
+Run `python src/transfer.py`, open SQL Shell, type `\c acid_ledger` to switch to
+the database, and try these:
 
 ```sql
 SELECT * FROM reconciliation;     -- does each balance agree with the log?
